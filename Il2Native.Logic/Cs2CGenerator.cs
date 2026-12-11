@@ -357,7 +357,7 @@ namespace Il2Native.Logic
                     Console.WriteLine(diagnostic);
                 }
 
-                var diagnostics = result.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error);
+                var diagnostics = result.Diagnostics.Where(d => d.Severity != DiagnosticSeverity.Error && d.Severity != DiagnosticSeverity.Hidden);
                 Console.WriteLine(@"Warnings/Info: {0}", diagnostics.Count());
                 foreach (var diagnostic in diagnostics)
                 {
