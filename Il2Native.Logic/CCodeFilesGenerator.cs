@@ -107,416 +107,7 @@ namespace Il2Native.Logic
 
         public void WriteBuildFiles(AssemblyIdentity identity, ISet<AssemblyIdentity> references, bool executable, AssemblyIdentity coreLibIdentity)
         {
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("PrecompiledHeader", ".cmake"))))
-            {
-                itw.Write(Resources.cmake_precompiled_header);
-                itw.Close();
-            }
-
-            // CMake file helper
-            var cmake = @"cmake_minimum_required (VERSION 2.8.9 FATAL_ERROR)
-
-include(PrecompiledHeader.cmake)
-
-file(GLOB <%name%>_H
-    ""${PROJECT_SOURCE_DIR}/src/<%Name%>.h""
-)
-
-file(GLOB_RECURSE <%name%>_SRC
-    ""${PROJECT_SOURCE_DIR}/src/*.cpp""
-)
-
-file(GLOB_RECURSE <%name%>_IMPL
-    ""${PROJECT_SOURCE_DIR}/impl/*.cpp""
-)
-
-include_directories(""${PROJECT_SOURCE_DIR}/src"" ""${PROJECT_SOURCE_DIR}/impl"" <%include%>)
-
-if (CMAKE_BUILD_TYPE STREQUAL ""Debug"")
-    SET(BUILD_TYPE ""debug"")
-else()
-    SET(BUILD_TYPE ""release"")
-endif()
-
-if (MSVC)
-    SET(BUILD_ARCH ""win32"")
-
-    link_directories(<%links%>)
-    SET(CMAKE_CXX_FLAGS_DEBUG ""${CMAKE_CXX_FLAGS_DEBUG} /Od /Zi /EHsc /DDEBUG /wd4250 /wd4200 /wd4291 /wd4996 /wd4800 /MP8 /bigobj"")
-    SET(CMAKE_CXX_FLAGS_RELEASE ""${CMAKE_CXX_FLAGS_RELEASE} /Ox /EHsc /wd4250 /wd4200 /wd4291 /wd4996 /wd4800 /MP8 /bigobj"")
-    set(CMAKE_EXE_LINKER_FLAGS ""${CMAKE_EXE_LINKER_FLAGS} /ignore:4006 /ignore:4049 /ignore:4217"")
-else()
-    if (CMAKE_SYSTEM_NAME STREQUAL ""Android"")
-        SET(EXTRA_CXX_FLAGS ""-std=c++11 -fexceptions -frtti"")
-        SET(BUILD_ARCH ""vs_android"")
-    elseif (CMAKE_SYSTEM_NAME STREQUAL ""Windows"")
-        SET(EXTRA_CXX_FLAGS ""-std=c++14 -march=native"")
-        SET(BUILD_ARCH ""mingw32"")
-    else()
-        SET(EXTRA_CXX_FLAGS ""-std=c++14 -march=native"")
-        SET(BUILD_ARCH ""linux"")
-    endif()
-
-    link_directories(<%links%>)
-    SET(CMAKE_CXX_FLAGS_DEBUG ""${CMAKE_CXX_FLAGS_DEBUG} -O0 -ggdb -DDEBUG ${EXTRA_CXX_FLAGS} -Wno-invalid-offsetof"")
-    SET(CMAKE_CXX_FLAGS_RELEASE ""${CMAKE_CXX_FLAGS_RELEASE} -O2 ${EXTRA_CXX_FLAGS} -Wno-invalid-offsetof"")
-endif()
-
-set_precompiled_header(<%name%><%Shared%> CXX ${<%name%>_H} pchSrcVar)
-add_<%type%> (<%name%><%Shared%> <%SHARED%> ${pchSrcVar} ${<%name%>_SRC} ${<%name%>_IMPL})
-use_precompiled_header (<%name%><%Shared%> ${<%name%>_SRC} ${<%name%>_IMPL})
-
-<%libraries%>";
-
-            var targetLinkLibraries = @"
-if (MSVC)
-target_link_libraries (<%name%> {0} ""gcmt-lib"")
-else()
-target_link_libraries (<%name%> {0} ""stdc++"" ""gcmt-lib"")
-endif()";
-
-            var targetLinkLibrariesDll = @"
-if (MSVC)
-target_link_libraries (<%name%><%Shared%> {0} ""gcmt-dll"")
-else()
-target_link_libraries (<%name%><%Shared%> {0} ""stdc++"" ""gcmt-dll"")
-endif()";
-
-            var type = executable ? "executable" : "library";
-            var include = string.Join(" ", references.Select(a => string.Format("\"{1}/../{0}/src\" \"{1}/../{0}/impl\"", a.Name.CleanUpNameAllUnderscore(), "${PROJECT_SOURCE_DIR}")));
-            var linkCoreLib = coreLibIdentity != null ? string.Format("\"{3}/../{0}/__build_{1}_{2}_bdwgc\"", coreLibIdentity.Name.CleanUpNameAllUnderscore(), "${BUILD_ARCH}", "${BUILD_TYPE}", "${PROJECT_SOURCE_DIR}") : string.Empty;
-            var links = string.Join(" ", references.Select(a => string.Format("\"{3}/../{0}/__build_{1}_{2}\"", a.Name.CleanUpNameAllUnderscore(), "${BUILD_ARCH}", "${BUILD_TYPE}", "${PROJECT_SOURCE_DIR}"))) + " " + linkCoreLib;
-            var libraries = string.Format(targetLinkLibraries, string.Join(" ", references.Select(a => string.Format("\"{0}\"", a.Name.CleanUpNameAllUnderscore()))));
-            var librariesDll = string.Format(targetLinkLibrariesDll, string.Join(" ", references.Select(a => string.Format("\"{0}Dll\"", a.Name.CleanUpNameAllUnderscore()))));
-
-            if (references.Any())
-            {
-                if (coreLibIdentity != null)
-                {
-                    include += " \"${PROJECT_SOURCE_DIR}/../" + coreLibIdentity.Name.CleanUpNameAllUnderscore() + "/bdwgc/include\"";
-                }
-            }
-            else
-            {
-                include += " \"${PROJECT_SOURCE_DIR}/bdwgc/include\"";
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("CMakeLists", ".txt"))))
-            {
-                itw.Write(
-                    cmake.Replace("<%libraries%>", executable ? libraries : string.Empty)
-                         .Replace("<%SHARED%>", string.Empty)
-                         .Replace("<%Shared%>", string.Empty)
-                         .Replace("<%type%>", type)
-                         .Replace("<%Name%>", identity.Name)
-                         .Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore())
-                         .Replace("<%include%>", include)
-                         .Replace("<%links%>", links));
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("CMakeLists_Dll", ".txt"))))
-            {
-                itw.Write(
-                    cmake.Replace("<%libraries%>", executable ? librariesDll : string.Empty)
-                         .Replace("<%SHARED%>", executable ? string.Empty : "SHARED")
-                         .Replace("<%Shared%>", executable ? string.Empty : "Shared")
-                         .Replace("<%type%>", type)
-                         .Replace("<%Name%>", identity.Name)
-                         .Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore())
-                         .Replace("<%include%>", include)
-                         .Replace("<%links%>", links));
-                itw.Close();
-            }
-
-            // build mingw32 DEBUG .bat
-            var buildMinGw32 = @"md __build_mingw32_<%build_type_lowercase%>
-cd __build_mingw32_<%build_type_lowercase%>
-cmake .. -G ""MinGW Makefiles"" -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-mingw32-make -j 8 2>log";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_mingw32_debug", ".bat"))))
-            {
-                itw.Write(buildMinGw32.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_mingw32_release", ".bat"))))
-            {
-                itw.Write(buildMinGw32.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                itw.Close();
-            }
-
-            // build linux clang DEBUG .sh
-            var buildUnix = @"mkdir __build_linux_<%build_type_lowercase%>
-cd __build_linux_<%build_type_lowercase%>
-cmake .. -G ""Unix Makefiles"" -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-make -j 8 2>log";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_gcc_debug", ".sh"))))
-            {
-                itw.NewLine = "\n";
-                var text = buildUnix.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug");
-                foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                {
-                    itw.WriteLine(line);
-                }
-
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_gcc_release", ".sh"))))
-            {
-                itw.NewLine = "\n";
-                var text = buildUnix.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release");
-                foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                {
-                    itw.WriteLine(line);
-                }
-
-                itw.Close();
-            }
-
-            // build linux clang DEBUG .sh
-            var buildUnixClang = @"mkdir __build_linux_<%build_type_lowercase%>
-cd __build_linux_<%build_type_lowercase%>
-export CC=clang
-export CXX=clang++
-cmake .. -G ""Unix Makefiles"" -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-make -j 8 2>log
-";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_clang_debug", ".sh"))))
-            {
-                itw.NewLine = "\n";
-                var text = buildUnixClang.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug");
-                foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                {
-                    itw.WriteLine(line);
-                }
-
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_clang_release", ".sh"))))
-            {
-                itw.NewLine = "\n";
-                var text = buildUnixClang.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release");
-                foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                {
-                    itw.WriteLine(line);
-                }
-
-                itw.Close();
-            }
-
-            // build Visual Studio 2015 .bat
-            var buildVS2015 = @"md __build_win32_<%build_type_lowercase%>
-cd __build_win32_<%build_type_lowercase%>
-cmake .. -G ""Visual Studio 14"" -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-call ""%VS140COMNTOOLS%\..\..\VC\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:14.0";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs2015_debug", ".bat"))))
-            {
-                itw.Write(buildVS2015.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs2015_release", ".bat"))))
-            {
-                itw.Write(buildVS2015.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                itw.Close();
-            }
-
-            // build Visual Studio 2017 .bat
-            var buildVS2017 = @"md __build_win32_<%build_type_lowercase%>
-cd __build_win32_<%build_type_lowercase%>
-cmake .. -G ""Visual Studio 15"" -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-call ""%VS150COMNTOOLS%\..\..\VC\Auxiliary\Build\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:15.0";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs2017_debug", ".bat"))))
-            {
-                itw.Write(buildVS2017.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs2017_release", ".bat"))))
-            {
-                itw.Write(buildVS2017.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                itw.Close();
-            }
-
-            // build Visual Studio .bat
-            var buildVS2015TegraAndroid = @"md __build_vs_android_<%build_type_lowercase%>
-cd __build_vs_android_<%build_type_lowercase%>
-cmake .. -G ""Visual Studio 14"" -DCMAKE_BUILD_TYPE=<%build_type%> -DCMAKE_SYSTEM_NAME=Android -Wno-dev
-call ""%VS140COMNTOOLS%\..\..\VC\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:14.0";
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs_android_debug", ".bat"))))
-            {
-                itw.Write(buildVS2015TegraAndroid.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                itw.Close();
-            }
-
-            using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_vs_android_release", ".bat"))))
-            {
-                itw.Write(buildVS2015TegraAndroid.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                itw.Close();
-            }
-
-            // prerequisite
-            if (!references.Any())
-            {
-                var buildMinGw32Bdwgc = @"if not exist bdwgc (git clone -b v8.0.4 --single-branch https://github.com/ivmai/bdwgc.git bdwgc)
-if not exist bdwgc/libatomic_ops (git clone https://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops)
-md __build_mingw32_<%build_type_lowercase%>_bdwgc 
-cd __build_mingw32_<%build_type_lowercase%>_bdwgc
-cmake ../bdwgc -G ""MinGW Makefiles"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=ON -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -DCMAKE_USE_WIN32_THREADS_INIT=ON -Wno-dev
-mingw32-make -j 8 2>log
-";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_mingw32_debug", ".bat"))))
-                {
-                    itw.Write(buildMinGw32Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_mingw32_release", ".bat"))))
-                {
-                    itw.Write(buildMinGw32Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                    itw.Close();
-                }
-
-                var buildGccBdwgc = @"if [ ! -d bdwgc ]; then (git clone git://github.com/ivmai/bdwgc.git bdwgc); fi
-if [ ! -d bdwgc/libatomic_ops ]; then (git clone git://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops); fi
-mkdir __build_linux_<%build_type_lowercase%>_bdwgc 
-cd __build_linux_<%build_type_lowercase%>_bdwgc
-cmake ../bdwgc -G ""Unix Makefiles"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=ON -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -DCMAKE_USE_WIN32_THREADS_INIT=OFF -Wno-dev
-make -j 8 2>log";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_gcc_debug", ".sh"))))
-                {
-                    itw.NewLine = "\n";
-                    var text = buildGccBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug");
-                    foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                    {
-                        itw.WriteLine(line);
-                    }
-
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_gcc_release", ".sh"))))
-                {
-                    itw.NewLine = "\n";
-                    var text = buildGccBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release");
-                    foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                    {
-                        itw.WriteLine(line);
-                    }
-
-                    itw.Close();
-                }
-
-                var buildClangBdwgc = @"if [ ! -d bdwgc ]; then (git clone git://github.com/ivmai/bdwgc.git bdwgc); fi
-if [ ! -d bdwgc/libatomic_ops ]; then (git clone git://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops); fi
-mkdir __build_linux_<%build_type_lowercase%>_bdwgc 
-cd __build_linux_<%build_type_lowercase%>_bdwgc
-export CC=clang
-export CXX=clang++
-cmake ../bdwgc -G ""Unix Makefiles"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=ON -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -DCMAKE_USE_WIN32_THREADS_INIT=OFF -Wno-dev
-make -j 8 2>log";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_clang_debug", ".sh"))))
-                {
-                    itw.NewLine = "\n";
-                    var text = buildClangBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug");
-                    foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                    {
-                        itw.WriteLine(line);
-                    }
-
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_clang_release", ".sh"))))
-                {
-                    itw.NewLine = "\n";
-                    var text = buildClangBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release");
-                    foreach (var line in text.Split(new[] { Environment.NewLine }, StringSplitOptions.None))
-                    {
-                        itw.WriteLine(line);
-                    }
-
-                    itw.Close();
-                }
-
-                // build Visual Studio 2015 .bat
-                var buildVS2015Bdwgc = @"if not exist bdwgc (git clone -b v8.0.4 --single-branch https://github.com/ivmai/bdwgc.git bdwgc)
-if not exist bdwgc/libatomic_ops (git clone https://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops)
-md __build_win32_<%build_type_lowercase%>_bdwgc
-cd __build_win32_<%build_type_lowercase%>_bdwgc
-cmake ../bdwgc -G ""Visual Studio 14"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=ON -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-call ""%VS140COMNTOOLS%\..\..\VC\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:14.0";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs2015_debug", ".bat"))))
-                {
-                    itw.Write(buildVS2015Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs2015_release", ".bat"))))
-                {
-                    itw.Write(buildVS2015Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                    itw.Close();
-                }
-
-                // build Visual Studio 2017 .bat
-                var buildVS2017Bdwgc = @"if not exist bdwgc (git clone -b v8.0.4 --single-branch https://github.com/ivmai/bdwgc.git bdwgc)
-if not exist bdwgc/libatomic_ops (git clone https://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops)
-md __build_win32_<%build_type_lowercase%>_bdwgc
-cd __build_win32_<%build_type_lowercase%>_bdwgc
-cmake ../bdwgc -G ""Visual Studio 15"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=ON -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -Wno-dev
-call ""%VS150COMNTOOLS%\..\..\VC\Auxiliary\Build\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:15.0";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs2017_debug", ".bat"))))
-                {
-                    itw.Write(buildVS2017Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs2017_release", ".bat"))))
-                {
-                    itw.Write(buildVS2017Bdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                    itw.Close();
-                }
-
-                // build Visual Studio .bat
-                var buildVS2015TegraAndroidBdwgc = @"if not exist bdwgc (git clone -b v8.0.4 --single-branch https://github.com/ivmai/bdwgc.git bdwgc)
-if not exist bdwgc/libatomic_ops (git clone https://github.com/ivmai/libatomic_ops.git bdwgc/libatomic_ops)
-md __build_vs_android_<%build_type_lowercase%>_bdwgc
-cd __build_vs_android_<%build_type_lowercase%>_bdwgc
-cmake ../bdwgc -G ""Visual Studio 14"" -Denable_threads:BOOL=ON -Denable_parallel_mark:BOOL=ON -Denable_cplusplus:BOOL=OFF -Denable_gcj_support:BOOL=ON -DCMAKE_BUILD_TYPE=<%build_type%> -DCMAKE_SYSTEM_NAME=Android -Wno-dev
-call ""%VS140COMNTOOLS%\..\..\VC\vcvarsall.bat"" amd64_x86
-MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win32"" /toolsversion:14.0";
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs_android_debug", ".bat"))))
-                {
-                    itw.Write(buildVS2015TegraAndroidBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Debug").Replace("<%build_type_lowercase%>", "debug"));
-                    itw.Close();
-                }
-
-                using (var itw = new IndentedTextWriter(new StreamWriter(this.GetPath("build_prerequisite_vs_android_release", ".bat"))))
-                {
-                    itw.Write(buildVS2015TegraAndroidBdwgc.Replace("<%name%>", identity.Name.CleanUpNameAllUnderscore()).Replace("<%build_type%>", "Release").Replace("<%build_type_lowercase%>", "release"));
-                    itw.Close();
-                } 
-            }
+            new CMakeFilesWriter(this.currentFolder).Write(identity, references, executable, coreLibIdentity);
         }
 
         public void WriteCoreLibSource(AssemblyIdentity identity, bool isCoreLib)
@@ -724,7 +315,7 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
                     var path = this.GetPath(firstUnit, out nestedLevel, ext, root, doNotCreateFolder: true);
                     if (File.Exists(path))
                     {
-                        headersToInclude.Add(path.Substring(string.Concat(root, "\\").Length + this.currentFolder.Length + 1));
+                        headersToInclude.Add(this.GetIncludePath(path, root));
 
                         // do not overwrite an existing file
                         continue;
@@ -776,7 +367,7 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
                     var path = this.GetPath(firstUnit, out nestedLevel, ext, root);
                     var newText = text.ToString();
 
-                    headersToInclude.Add(path.Substring(string.Concat(root, "\\").Length + this.currentFolder.Length + 1));
+                    headersToInclude.Add(this.GetIncludePath(path, root));
 
                     if (IsNothingChanged(path, newText))
                     {
@@ -828,25 +419,22 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
             var isCoreLibName = identity.IsCoreLibAssembly();
             var implFolder = Path.Combine(this.currentFolder, "impl");
 
-            byte[] bytes;
-
-            switch(identity.Name)
+            // the stream is null if the assembly does not have a native implementation
+            using (var stream = Resources.GetNativeImplementation(identity.Name))
             {
-                case "CoreLib":
-                    bytes = Resources.CoreLibImpl;
-                    break;
-                case "System.Private.CoreLib":
-                    bytes = Resources.System_Private_CoreLibImpl;
-                    break;
-                case "System.Console":
-                    bytes = Resources.System_ConsoleImpl;
-                    break;
-                default:
+                if (stream == null)
+                {
                     return;
-            }
+                }
 
+                this.ExtractImpl(identity, stream, implFolder, isCoreLibName);
+            }
+        }
+
+        private void ExtractImpl(AssemblyIdentity identity, Stream stream, string implFolder, bool isCoreLibName)
+        {
             // extract Impl file
-            using (var archive = new ZipArchive(new MemoryStream(bytes)))
+            using (var archive = new ZipArchive(stream))
             {
                 foreach (var file in archive.Entries)
                 {
@@ -880,7 +468,7 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
 
         private void PopulateImpl(string[] impl)
         {
-            var delimeterFolder = "\\impl\\";
+            var delimeterFolder = string.Concat(Path.DirectorySeparatorChar, "impl", Path.DirectorySeparatorChar);
             foreach (var file in impl)
             {
                 var completeFileName = string.Concat(this.currentFolder, file.Substring(file.IndexOf(delimeterFolder, StringComparison.OrdinalIgnoreCase)));
@@ -898,7 +486,7 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
         {
             var enumNamespaces = unit.Type.ContainingNamespace.EnumNamespaces().Where(n => !n.IsGlobalNamespace).ToList();
             nestedLevel = enumNamespaces.Count();
-            return String.Join("\\", enumNamespaces.Select(n => n.MetadataName.ToString().CleanUpNameAllUnderscore()));
+            return Path.Combine(enumNamespaces.Select(n => n.MetadataName.ToString().CleanUpNameAllUnderscore()).ToArray());
         }
 
         private static bool IsNothingChanged(string path, string newText)
@@ -916,7 +504,7 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
             }
 
             // sizes the same, check HashValues
-            using (var hashAlorithm = new SHA1CryptoServiceProvider())
+            using (var hashAlorithm = SHA256.Create())
             using (var textFile = new StreamReader(path))
             {
                 var newHash = hashAlorithm.ComputeHash(Encoding.UTF8.GetBytes(newText));
@@ -1240,6 +828,12 @@ MSBuild ALL_BUILD.vcxproj /m:8 /p:Configuration=<%build_type%> /p:Platform=""Win
             }
 
             c.NewLine();
+        }
+
+        // forward slashes are understood by all C++ compilers
+        private string GetIncludePath(string path, string root)
+        {
+            return Path.GetRelativePath(Path.Combine(this.currentFolder, root), path).Replace('\\', '/');
         }
 
         private string GetPath(string name, string ext = ".h", string subFolder = "")

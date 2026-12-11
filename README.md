@@ -24,53 +24,44 @@ Cs2Cpp is licensed under the MIT license.
 Quick Start
 -----------
 
-Prerequisite: CMake 2.8+, .NET 4.6.2+, GCC 5.0+ or Microsoft Visual C++ 2017 Community Edition
+Prerequisites:
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- Git (the build scripts download the [Boehm GC](https://github.com/ivmai/bdwgc))
+- Windows: Visual Studio 2019 or later with the "Desktop development with C++" workload (CMake 3.21+ comes with Visual Studio 2022 and later)
+- Linux: CMake 3.21+ and GCC or Clang
 
 1) Build Project
 
 ```
-cd Il2Native
-MSBuild Il2Native.sln /p:Configuration=Release /p:Platform="Any CPU"
+dotnet build Il2Native.slnx -c Release
 ```
 
-or open Il2Native.sln in Visual Studio 2017 and compile it
+or open Il2Native.slnx in Visual Studio 2026 and compile it. It builds CoreLib (aka mscorlib) as well.
 
-2) Build CoreLib (aka mscorlib)
-
-```
-cd CoreLib
-MSBuild CoreLib.csproj /p:Configuration=Release /p:Platform="AnyCPU"
-```
-
-3) Create a temporary folder to build projects/files
+2) Create a temporary folder to build projects/files
 
 ```
-cd ..\..
 mkdir playground
 cd playground
 ```
 
-4) Generating CoreLib C++ project
+3) Generate CoreLib C++ project
 
 ```
-..\Il2Native\Il2Native\bin\Release\Cs2Cpp.exe /release ..\Il2Native\CoreLib\CoreLib.csproj
+..\Il2Native\bin\Release\Cs2Cpp.exe /release ..\CoreLib\CoreLib.csproj
 ```
 
-5) Compile it
+4) Compile it
 
 ```
-cd CoreLib
-build_prerequisite_vs2017_release.bat 
-build_vs2017_release.bat
+CoreLib\build_prerequisite_vs_release.bat
+CoreLib\build_vs_release.bat
 ```
 
-Now you have compiled CoreLib (mscorelib)
+Now you have compiled CoreLib (mscorlib)
 
-6) Compile HelloWorld.cs
-
-```
-cd ..
-```
+5) Compile HelloWorld.cs
 
 create file HelloWorld.cs
 
@@ -87,13 +78,23 @@ class X {
 ```
 
 ```
-..\Il2Native\Il2Native\bin\Release\Cs2Cpp.exe /release HelloWorld.cs /corelib:..\Il2Native\CoreLib\bin\Release\CoreLib.dll
-cd HelloWorld
-build_vs2017_release.bat
+..\Il2Native\bin\Release\Cs2Cpp.exe /release HelloWorld.cs /corelib:..\CoreLib\bin\Release\CoreLib.dll
+HelloWorld\build_vs_release.bat
+HelloWorld\__build_win32_release\Release\HelloWorld.exe
 ```
 
-Now you have HelloWorld.exe
+On Linux use `build_gcc_*.sh` or `build_clang_*.sh` (run them with `sh`) instead of `build_vs_*.bat`.
 
+Tests
+-----
+
+Self-contained tests: they transpile CoreLib and HelloWorld, build them with the C++ compiler and run the result
+
+```
+dotnet test Ll2NativeTests/Ll2NativeTests.csproj -c Release --filter "FullyQualifiedName~SmokeTests"
+```
+
+All other tests download the Mono, SSCLI and CoreCLR test suites, so running them without a filter takes a very long time.
 
 How to compile CoreCLR and CoreFX projects
 -----------
@@ -116,15 +117,15 @@ First Core library
 
 ```
 cd System_Private_CoreLib
-build_prerequisite_vs2017_release.bat 
-build_vs2017_release.bat
+build_prerequisite_vs_release.bat 
+build_vs_release.bat
 ```
 
 Then your targeted library
 
 ```
 cd System_Private_Uri
-build_vs2017_release.bat
+build_vs_release.bat
 ```
 
 How to compile CoreFX Console project
@@ -156,7 +157,7 @@ Cs2Cpp.exe /release helloworld.cs /ref:System.Console /corelib:System.Private.Co
 
 ```
 cd <System.*>
-build_vs2017_release.bat
+build_vs_release.bat
 ```
 
 How to compile CoreRT project
@@ -181,6 +182,6 @@ Cs2Cpp.exe /release <path_to_git>\corert\src\System.Private.CoreLib\src\System.P
 
 ```
 cd System_Private_CoreLib
-build_prerequisite_vs2017_release.bat 
-build_vs2017_release.bat
+build_prerequisite_vs_release.bat 
+build_vs_release.bat
 ```

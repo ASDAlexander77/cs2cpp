@@ -7,14 +7,14 @@ namespace Il2Native.Logic
     /// </summary>
     public class Il2Converter
     {
-        public static void Convert(string source, string outputFolder, string[] args = null)
+        public static bool Convert(string source, string outputFolder, string[] args = null)
         {
-            new Il2Converter().ConvertInternal(new[] { source }, outputFolder, args);
+            return new Il2Converter().ConvertInternal(new[] { source }, outputFolder, args);
         }
 
-        public static void Convert(string[] sources, string outputFolder, string[] args = null)
+        public static bool Convert(string[] sources, string outputFolder, string[] args = null)
         {
-            new Il2Converter().ConvertInternal(sources, outputFolder, args);
+            return new Il2Converter().ConvertInternal(sources, outputFolder, args);
         }
 
         /// <summary>
@@ -25,7 +25,7 @@ namespace Il2Native.Logic
         /// </param>
         /// <param name="args">
         /// </param>
-        protected void ConvertInternal(string[] sources, string outputFolder, string[] args = null)
+        protected bool ConvertInternal(string[] sources, string outputFolder, string[] args = null)
         {
             var concurrent = true;
 
@@ -33,7 +33,7 @@ namespace Il2Native.Logic
             var assemblySymbol = cs2CGenerator.CompileAndLoad();     
             if (assemblySymbol == null)
             {
-                return;
+                return false;
             }
 
             var cgenerator = new CCodeUnitsBuilder(assemblySymbol, cs2CGenerator.BoundBodyByMethodSymbol, cs2CGenerator.SourceMethodByMethodSymbol);
@@ -43,6 +43,8 @@ namespace Il2Native.Logic
             var codeSerializer = new CCodeFilesGenerator();
             codeSerializer.Concurrent = concurrent;
             codeSerializer.WriteTo(assemblySymbol.Identity, cs2CGenerator.Assemblies, cs2CGenerator.IsCoreLib, cs2CGenerator.IsLibrary, units, outputFolder, cs2CGenerator.Impl, cs2CGenerator.CoreLibIdentity);
+
+            return true;
         }
     }
 }

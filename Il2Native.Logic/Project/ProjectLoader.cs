@@ -2,7 +2,6 @@
 namespace Il2Native.Logic.Project
 {
     using Il2Native.Logic.Project.Tasks;
-    using Microsoft.Win32;
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
@@ -10,15 +9,16 @@ namespace Il2Native.Logic.Project
     using System.Linq;
     using System.Reflection;
     using System.Text;
+    using System.Text.RegularExpressions;
     using System.Xml.Linq;
 
     public class ProjectLoader
     {
-        private const string msbuildRegistryPath = @"SOFTWARE\Microsoft\MSBuild";
-        private const string visualStudio2017RegistryPath = @"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\SxS\VS7";
-        private const string netframeworkRegistryPath = @"SOFTWARE\Microsoft\.NETFramework";
+        // projects are loaded by LoadProjectFile which drops xml namespaces
+        private static readonly XNamespace ns = XNamespace.None;
 
-        private static XNamespace ns = "http://schemas.microsoft.com/developer/msbuild/2003";
+        // a folder which never exists
+        private static readonly string MSBuildToolsFolder = Path.Combine(AppContext.BaseDirectory, "$msbuild");
 
         private string outputFolder;
         private string[] args;
@@ -139,7 +139,7 @@ namespace Il2Native.Logic.Project
 
         public static string GetAssemblyNameFromProject(string projectPath)
         {
-            var project = XDocument.Load(projectPath);
+            var project = LoadProjectFile(projectPath);
             foreach (var projectGroup in project.Root.Elements(ns + "PropertyGroup"))
             {
                 foreach (var assemblyNameElement in projectGroup.Elements(ns + "AssemblyName"))
@@ -148,7 +148,7 @@ namespace Il2Native.Logic.Project
                 }
             }
 
-            return null;
+            return Path.GetFileNameWithoutExtension(projectPath);
         }
 
 
@@ -160,11 +160,7 @@ namespace Il2Native.Logic.Project
                 var fileInfo = new FileInfo(projectFilePath);
                 var folder = fileInfo.Directory.FullName;
                 Directory.SetCurrentDirectory(folder);
-                if (!BuildWellKnownValues())
-                {
-                    return false;
-                }
-
+                BuildWellKnownValues();
                 BuildWellKnownValues("Project", fileInfo.FullName);
                 return this.LoadProjectInternal(fileInfo.FullName, true);
             }
@@ -225,7 +221,7 @@ namespace Il2Native.Logic.Project
                 throw new FileNotFoundException(projectPath);
             }
 
-            var project = XDocument.Load(projectExistPath);
+            var project = LoadProjectFile(projectExistPath);
 
             BuildWellKnownValues("ThisFile", projectExistPath);
 
@@ -241,6 +237,11 @@ namespace Il2Native.Logic.Project
             if (!string.IsNullOrEmpty(defaultTargets))
             {
                 this.DefaultTargets = string.Join(";", this.DefaultTargets, defaultTargets);
+            }
+
+            if (root && project.Root.Attribute("Sdk") != null)
+            {
+                this.LoadSdkDefaults(projectExistPath, project);
             }
 
             foreach (var element in project.Root.Elements())
@@ -272,121 +273,91 @@ namespace Il2Native.Logic.Project
             return true;
         }
 
-        private bool BuildWellKnownValues()
+        /// <summary>
+        /// Old style projects declare an xml namespace, SDK style projects do not. Dropping it allows to treat them in the same way.
+        /// </summary>
+        private static XDocument LoadProjectFile(string projectPath)
+        {
+            var project = XDocument.Load(projectPath);
+            foreach (var element in project.Descendants())
+            {
+                element.Name = element.Name.LocalName;
+            }
+
+            return project;
+        }
+
+        private void BuildWellKnownValues()
         {
             this.Options["MSBuildRuntimeType"] = "Core";
-            this.Options["MSBuildToolsVersion"] = "14.0";
+            this.Options["MSBuildToolsVersion"] = "Current";
 
-            var disk = "C:";
-            var version = "14.0";
-            var path = disk + @"\Program Files (x86)\MSBuild";
-            var path64 = disk + @"\Program Files\MSBuild";
+            // The stock targets (Microsoft.CSharp.targets etc.) are never evaluated (see LoadImport),
+            // so MSBuild does not need to be installed
+            this.Options["MSBuildExtensionsPath"] = MSBuildToolsFolder;
+            this.Options["MSBuildExtensionsPath32"] = MSBuildToolsFolder;
+            this.Options["MSBuildExtensionsPath64"] = MSBuildToolsFolder;
+            this.Options["MSBuildToolsPath"] = MSBuildToolsFolder;
+        }
 
-            this.Options["MSBuildExtensionsPath"] = path;
-            this.Options["MSBuildExtensionsPath32"] = path;
-            this.Options["MSBuildExtensionsPath64"] = path64;
-            this.Options["MSBuildToolsPath"] = string.Format(@"{0}\{1}\bin", path, version);
-            this.Options["MSBuildToolsVersion"] = version;
-
-            try
+        /// <summary>
+        /// Defaults which are provided by the SDK for projects such as &lt;Project Sdk="Microsoft.NET.Sdk"&gt;
+        /// </summary>
+        private void LoadSdkDefaults(string projectPath, XDocument project)
+        {
+            if (string.IsNullOrWhiteSpace(this.Options["Configuration"]))
             {
-                var key = Registry.LocalMachine.OpenSubKey(msbuildRegistryPath);
-                Version registryVersion = new Version("14.0");
-                foreach (var keyVersionStr in key.GetSubKeyNames())
+                this.Options["Configuration"] = "Debug";
+            }
+
+            this.Options["OutputType"] = "Library";
+            this.Options["AssemblyName"] = Path.GetFileNameWithoutExtension(projectPath);
+
+            var defaultItems = project.Root.Elements("PropertyGroup").Elements()
+                .Where(e => e.Name.LocalName == "EnableDefaultItems" || e.Name.LocalName == "EnableDefaultCompileItems");
+            if (defaultItems.Any(e => e.Value.Trim().Equals("false", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            foreach (var file in this.ExpandWildcards("**/*.cs"))
+            {
+                var firstFolder = Path.GetRelativePath(this.folder, file).Split(Path.DirectorySeparatorChar).First();
+                if (!firstFolder.Equals("bin", StringComparison.OrdinalIgnoreCase) && !firstFolder.Equals("obj", StringComparison.OrdinalIgnoreCase))
                 {
-                    Version versionKey;
-                    if (Version.TryParse(keyVersionStr, out versionKey) && versionKey >= registryVersion)
-                    {
-                        registryVersion = versionKey;
-                        version = registryVersion.ToString();
-
-                        // read paths
-                        var toolsSetKey = Registry.LocalMachine.OpenSubKey(msbuildRegistryPath + @"\ToolsVersions\" + version);
-                        var toolsPath = toolsSetKey.GetValue("MSBuildToolsPath")?.ToString();
-                        if (toolsPath != default(string))
-                        {
-                            path = toolsPath.Split(new string[] { @"\" + version + @"\bin" }, StringSplitOptions.None).First();
-                            this.Options["MSBuildExtensionsPath"] = path;
-                            this.Options["MSBuildExtensionsPath32"] = path;
-                            this.Options["MSBuildExtensionsPath64"] = path.Replace(@" (x86)\", @"\");
-
-                            this.Options["MSBuildToolsPath"] = toolsPath;
-                            this.Options["MSBuildToolsVersion"] = version;
-                        }
-
-                        var frameworkToolsPath = toolsSetKey.GetValue("MSBuildFrameworkToolsPath")?.ToString();
-                        if (frameworkToolsPath != null)
-                        {
-                            this.Options["MSBuildFrameworkToolsPath"] = frameworkToolsPath;
-                            this.Options["MSBuildFrameworkToolsPath32"] = frameworkToolsPath;
-                        }
-                    }
-                }
-
-                // check it in VS 2017
-                if (!Directory.Exists(this.Options["MSBuildToolsPath"]))
-                {
-                    var pathValue = Registry.LocalMachine.OpenSubKey(visualStudio2017RegistryPath).GetValue("15.0");
-                    if (pathValue != null)
-                    {
-                        var pathFromVCorMSBuild = Path.Combine(pathValue.ToString(), "MSBuild");
-                        if (!Directory.Exists(pathFromVCorMSBuild))
-                        {
-                            var dirInfo = new DirectoryInfo(Path.Combine(pathFromVCorMSBuild, "..\\MSBuild"));
-                            if (dirInfo.Exists)
-                            {
-                                pathFromVCorMSBuild = dirInfo.FullName;
-                            }
-                        }
-
-                        var toolsPath = Path.Combine(pathFromVCorMSBuild, @"15.0\bin");
-
-                        this.Options["MSBuildExtensionsPath"] = pathFromVCorMSBuild;
-                        this.Options["MSBuildExtensionsPath32"] = pathFromVCorMSBuild;
-                        this.Options["MSBuildExtensionsPath64"] = pathFromVCorMSBuild.Replace(@" (x86)\", @"\");
-
-                        this.Options["MSBuildToolsPath"] = toolsPath;
-                        this.Options["MSBuildToolsVersion"] = "15.0";
-
-                        // set HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\.NETFramework
-                        // MSBuildFrameworkToolsPath
-                        var keyNet = Registry.LocalMachine.OpenSubKey(netframeworkRegistryPath);
-                        Version netRegistryVersion = new Version("4.0.30319");
-                        foreach (var keyVersionStr in keyNet.GetSubKeyNames())
-                        {
-                            if (!keyVersionStr.StartsWith("v"))
-                            {
-                                continue;
-                            }
-
-                            Version versionKey;
-                            if (Version.TryParse(keyVersionStr.Substring(1), out versionKey) && versionKey >= netRegistryVersion)
-                            {
-                                netRegistryVersion = versionKey;
-
-                                var frameworkToolsPath = Path.Combine(keyNet.GetValue("InstallRoot").ToString(), keyVersionStr);
-                                if (Directory.Exists(frameworkToolsPath))
-                                {
-                                    this.Options["MSBuildFrameworkToolsPath"] = frameworkToolsPath;
-                                    this.Options["MSBuildFrameworkToolsPath32"] = frameworkToolsPath;
-                                }
-                            }
-                        }
-                    }
+                    this.Sources.Add(file);
                 }
             }
-            catch (Exception)
+        }
+
+        private static bool HasWildcards(string path)
+        {
+            return path.IndexOfAny(new[] { '*', '?' }) >= 0;
+        }
+
+        private IEnumerable<string> ExpandWildcards(string pattern)
+        {
+            var fullPattern = Path.Combine(this.folder, Helpers.FixFilePath(pattern)).Replace('\\', '/');
+
+            // folder which does not contain wildcards
+            var root = fullPattern.Substring(0, fullPattern.LastIndexOf('/', fullPattern.IndexOfAny(new[] { '*', '?' })) + 1);
+            if (!Directory.Exists(root))
             {
+                return Enumerable.Empty<string>();
             }
 
-            if (!Directory.Exists(this.Options["MSBuildToolsPath"]))
-            {
-                var msg = "Install MSBuild from https://www.visualstudio.com/thank-you-downloading-visual-studio/?sku=BuildTools&rel=15";
-                this.Errors.Add(msg);
-                return false;
-            }
+            var expression = Regex.Escape(fullPattern.Substring(root.Length))
+                .Replace(@"\*\*/", "(.*/)?")
+                .Replace(@"\*\*", ".*")
+                .Replace(@"\*", "[^/]*")
+                .Replace(@"\?", "[^/]");
+            var regex = new Regex("^" + expression + "$", RegexOptions.IgnoreCase);
 
-            return true;
+            return Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                .Where(f => regex.IsMatch(f.Substring(root.Length).Replace('\\', '/')))
+                .Select(Path.GetFullPath)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToList();
         }
 
         private void BuildWellKnownValues(string name, string filePath)
@@ -493,8 +464,14 @@ namespace Il2Native.Logic.Project
             var folder = this.folder;
             var initialTargets = this.InitialTargets;
             var defaultTargets = this.DefaultTargets;
-            var value = element.Attribute("Project").Value;
-            var result = this.LoadProjectInternal(this.FillProperties(value));
+            var value = Helpers.FixFilePath(this.FillProperties(element.Attribute("Project").Value));
+            if (element.Attribute("Sdk") != null || value.StartsWith(MSBuildToolsFolder))
+            {
+                // only contains the standard build process
+                return true;
+            }
+
+            var result = this.LoadProjectInternal(value);
             foreach (var copyCloned in cloned)
             {
                 this.Options[copyCloned.Key] = copyCloned.Value;
@@ -548,26 +525,53 @@ namespace Il2Native.Logic.Project
 
         private void Load(XElement element, IList<string> destination)
         {
-            var includeValue = element.Attribute("Include").Value;
-
-            var possibleDictionary = GetDictionary(includeValue);
-            if (possibleDictionary != null)
+            var removeValue = element.Attribute("Remove")?.Value;
+            if (removeValue != null)
             {
-                foreach (var item in possibleDictionary)
+                foreach (var file in this.ResolveFiles(removeValue))
                 {
-                    if (item.Contains('@'))
-                    {
-                        throw new InvalidOperationException();
-                    }
-
-                    destination.Add(item);
+                    destination.Remove(file);
                 }
             }
-            else
+
+            var includeValue = element.Attribute("Include")?.Value;
+            if (includeValue != null)
             {
-                var fullFileName = PathCombine(this.FillProperties(includeValue));
-                destination.Add(fullFileName);
+                var excluded = new HashSet<string>(this.ResolveFiles(element.Attribute("Exclude")?.Value ?? string.Empty));
+                foreach (var file in this.ResolveFiles(includeValue).Where(f => !excluded.Contains(f)))
+                {
+                    destination.Add(file);
+                }
             }
+        }
+
+        private IList<string> ResolveFiles(string value)
+        {
+            var possibleDictionary = GetDictionary(value);
+            if (possibleDictionary != null)
+            {
+                if (possibleDictionary.Any(item => item.Contains('@')))
+                {
+                    throw new InvalidOperationException();
+                }
+
+                return possibleDictionary;
+            }
+
+            var files = new List<string>();
+            foreach (var path in this.FillProperties(value).Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Select(v => v.Trim()))
+            {
+                if (HasWildcards(path))
+                {
+                    files.AddRange(this.ExpandWildcards(path));
+                }
+                else if (path.Length > 0)
+                {
+                    files.Add(PathCombine(path));
+                }
+            }
+
+            return files;
         }
 
         private void AddValueTo(XElement element)
@@ -853,6 +857,7 @@ namespace Il2Native.Logic.Project
 
         private string PathCombine(string possibleFilePath)
         {
+            possibleFilePath = Helpers.FixFilePath(possibleFilePath);
             try
             {
                 if (File.Exists(possibleFilePath))
@@ -1356,7 +1361,7 @@ namespace Il2Native.Logic.Project
 
         public string GetRealFolderForProject(string fullProjectFilePath, string referenceFolder)
         {
-            var path = Path.Combine(Path.GetDirectoryName(fullProjectFilePath), Path.GetDirectoryName(referenceFolder));
+            var path = Path.Combine(Path.GetDirectoryName(fullProjectFilePath), Path.GetDirectoryName(Helpers.FixFilePath(referenceFolder)));
             if (Directory.Exists(path))
             {
                 return new DirectoryInfo(path).FullName;
@@ -1367,7 +1372,7 @@ namespace Il2Native.Logic.Project
 
         private string GetRealFolderFromProject(string projectFullFilePath, XElement projectReference)
         {
-            var nestedProject = projectReference.Attribute("Include").Value;
+            var nestedProject = Helpers.FixFilePath(projectReference.Attribute("Include").Value);
             var projectFolder = this.GetRealFolderForProject(projectFullFilePath, nestedProject);
             var projectFile = Path.Combine(projectFolder, Path.GetFileName(nestedProject));
             return projectFile;
@@ -1375,10 +1380,10 @@ namespace Il2Native.Logic.Project
 
         private string GetReferenceFromProjectValue(XElement element, string projectFullFilePath)
         {
-            var referencedProjectFilePath = element.Attribute("Include").Value;
+            var referencedProjectFilePath = Helpers.FixFilePath(element.Attribute("Include").Value);
 
             var filePath = Path.Combine(this.GetRealFolderForProject(projectFullFilePath, referencedProjectFilePath),
-                string.Concat("bin\\", this.Options["Configuration"]),
+                Path.Combine("bin", this.Options["Configuration"]),
                 string.Concat(Path.GetFileNameWithoutExtension(referencedProjectFilePath), ".dll"));
 
             if (File.Exists(filePath))
@@ -1394,7 +1399,7 @@ namespace Il2Native.Logic.Project
             foreach (var projectReference in projectRoot.Elements(ns + "ItemGroup").Elements(ns + "ProjectReference"))
             {
                 var projectFile = this.GetRealFolderFromProject(prjectFullFilePath, projectReference);
-                var project = XDocument.Load(projectFile);
+                var project = LoadProjectFile(projectFile);
                 foreach (var reference in this.LoadReferencesFromProject(projectFile, project))
                 {
                     yield return reference;
@@ -1412,7 +1417,7 @@ namespace Il2Native.Logic.Project
                 foreach (var projectReference in projectRoot.Elements(ns + "ItemGroup").Where(i => CheckCondition(i)).Elements(ns + "ProjectReference"))
                 {
                     var projectFile = this.GetRealFolderFromProject(prjectFullFilePath, projectReference);
-                    foreach (var subProjectFile in this.LoadProjectReferencesFromProject(projectFile, XDocument.Load(projectFile)))
+                    foreach (var subProjectFile in this.LoadProjectReferencesFromProject(projectFile, LoadProjectFile(projectFile)))
                     {
                         yield return subProjectFile;
                     }

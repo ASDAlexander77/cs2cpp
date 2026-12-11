@@ -118,7 +118,7 @@
             }
 
             // file exe
-            ExecCmd(string.Format("build_vs2017_{0}.bat", debug ? "debug" : "release"), string.Empty, outputPath);
+            ExecCmd(string.Format("build_vs_{0}.bat", debug ? "debug" : "release"), string.Empty, outputPath);
 
             if (!justCompile)
             {
@@ -355,12 +355,9 @@
 
         public static void AssertUiEnabled(bool enable)
         {
-            foreach (var def in from object listener in Debug.Listeners
-                let def = listener as DefaultTraceListener
-                where listener is DefaultTraceListener
-                select def)
+            foreach (var listener in Trace.Listeners.OfType<DefaultTraceListener>())
             {
-                def.AssertUiEnabled = enable;
+                listener.AssertUiEnabled = enable;
             }
         }
 
@@ -376,17 +373,15 @@
             var buildCoreLibFolderPath = Path.Combine(testOutput, "CoreLib");
             if (!Directory.Exists(buildCoreLibFolderPath))
             {
-                AssertUiEnabled(true);
-                Debug.Assert(false, "This will generate and build CoreLib which will take time");
-                AssertUiEnabled(false);
+                Trace.WriteLine("This will generate and build CoreLib which will take time");
 
                 Il2Converter.Convert(
                     "../../../CoreLib/CoreLib.csproj",
                     testOutput,
-                    new[] { "/release" });
+                    new[] { "release" });
 
-                ExecCmd("build_prerequisite_vs2017_release.bat", "", buildCoreLibFolderPath);
-                ExecCmd("build_vs2017_release.bat", "", buildCoreLibFolderPath);
+                ExecCmd("build_prerequisite_vs_release.bat", "", buildCoreLibFolderPath);
+                ExecCmd("build_vs_release.bat", "", buildCoreLibFolderPath);
             }
         }
 
@@ -398,9 +393,7 @@
                     var testsFolderPath = Path.Combine(Environment.CurrentDirectory, "mono_tests");
                     if (!Directory.Exists(testsFolderPath))
                     {
-                        AssertUiEnabled(true);
-                        Debug.Assert(false, string.Format("This will download '{0}' git which will take time", test));
-                        AssertUiEnabled(false);
+                        Trace.WriteLine(string.Format("This will download '{0}' git which will take time", test));
 
                         Directory.CreateDirectory(testsFolderPath);
                         ExecCmd("git", "init", testsFolderPath);
@@ -416,9 +409,7 @@
                     testsFolderPath = Path.Combine(Environment.CurrentDirectory, "sscli_tests");
                     if (!Directory.Exists(testsFolderPath))
                     {
-                        AssertUiEnabled(true);
-                        Debug.Assert(false, string.Format("This will download '{0}' git which will take time", test));
-                        AssertUiEnabled(false);
+                        Trace.WriteLine(string.Format("This will download '{0}' git which will take time", test));
 
                         Directory.CreateDirectory(testsFolderPath);
                         ExecCmd("git", "init", testsFolderPath);
@@ -434,9 +425,7 @@
                     testsFolderPath = Path.Combine(Environment.CurrentDirectory, "coreclr_tests");
                     if (!Directory.Exists(testsFolderPath))
                     {
-                        AssertUiEnabled(true);
-                        Debug.Assert(false, string.Format("This will download '{0}' git which will take time", test));
-                        AssertUiEnabled(false);
+                        Trace.WriteLine(string.Format("This will download '{0}' git which will take time", test));
 
                         Directory.CreateDirectory(testsFolderPath);
                         ExecCmd("git", "init", testsFolderPath);

@@ -20,7 +20,7 @@ namespace Il2Native
         {
             if (args.Length == 0)
             {
-                Console.WriteLine("C# Native, https://csnative.codeplex.com/");
+                Console.WriteLine("Cs2Cpp, https://github.com/ASDAlexander77/cs2cpp");
                 Console.WriteLine("C# to C++ transpiler");
                 Console.WriteLine(string.Empty);
                 Console.WriteLine("Usage: CS2CPP [options] file");
@@ -49,9 +49,13 @@ namespace Il2Native
                 return 0;
             }
 
-            var processedArgs =
-                args.Where(arg => arg.StartsWith("/") || arg.StartsWith("-")).Select(arg => arg.Substring(1)).ToArray();
-            var sources = args.Where(arg => (!arg.StartsWith("/") && !arg.StartsWith("-"))).ToArray();
+            var processedArgs = args.Where(IsOption).Select(arg => arg.Substring(1)).ToArray();
+            var sources = args.Where(arg => !IsOption(arg)).ToArray();
+            if (sources.Length == 0)
+            {
+                Console.WriteLine("No source files specified.");
+                return 1;
+            }
 
             var fileExtension = Path.GetExtension(sources.First());
             if (!sources.All(f => Path.GetExtension(f).Equals(fileExtension, StringComparison.InvariantCultureIgnoreCase)))
@@ -61,7 +65,7 @@ namespace Il2Native
                 return 1;
             }
 
-            if (fileExtension.Equals("csproj", StringComparison.InvariantCultureIgnoreCase) &&
+            if (fileExtension.Equals(".csproj", StringComparison.InvariantCultureIgnoreCase) &&
                 sources.Count() > 1)
             {
                 Console.WriteLine("WARNING!");
@@ -70,9 +74,20 @@ namespace Il2Native
             }
 
             Console.WriteLine("Generating C++ files...");
-            Il2Converter.Convert(sources, Environment.CurrentDirectory, processedArgs);
+            if (!Il2Converter.Convert(sources, Environment.CurrentDirectory, processedArgs))
+            {
+                Console.WriteLine("Failed.");
+                return 1;
+            }
+
             Console.WriteLine("Done.");
             return 0;
+        }
+
+        private static bool IsOption(string arg)
+        {
+            // on Unix a full path starts with '/'
+            return arg.StartsWith('-') || (arg.StartsWith('/') && !File.Exists(arg));
         }
     }
 }

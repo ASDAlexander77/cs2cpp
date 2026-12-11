@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/Roslyn/">
+    <Project Path="CoreSource/CodeAnalysis.csproj" />
+    <Project Path="CSharpSource/CSharpCodeAnalysis.csproj" />
+  </Folder>
+  <Project Path="CoreLib/CoreLib.csproj">
+    <BuildType Solution="Debug|*" Project="Release" />
+  </Project>
+  <Project Path="Il2Native.Logic/Il2Native.Logic.csproj" />
+  <Project Path="Il2Native/Il2Native.CmdLine.csproj" />
+  <Project Path="Ll2NativeTests/Ll2NativeTests.csproj" />
+</Solution>
